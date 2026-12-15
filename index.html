@@ -103,6 +103,13 @@ input[type=date].i::-webkit-date-and-time-value, input[type=time].i::-webkit-dat
 .toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); background: #222; color: #fff;
   padding: 8px 14px; border-radius: 20px; font-size: 13px; display: none; z-index: 20; max-width: 90%; }
 .loading { text-align: center; padding: 40px; color: var(--sub); }
+.spin { width: 32px; height: 32px; margin: 0 auto 12px; border-radius: 50%;
+  border: 3px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+/* 움직임 줄이기를 켠 기기에서는 돌리는 대신 천천히 깜빡인다 */
+@media (prefers-reduced-motion: reduce) { .spin { animation: blink 1.6s ease-in-out infinite; } }
+@keyframes blink { 50% { opacity: .35; } }
+.loading button { margin-top: 14px; padding: 10px 20px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; }
 svg text { fill: var(--sub); font-size: 10px; }
 /* 폰: 아이폰은 글자가 16px보다 작은 칸을 누르면 화면을 확대해 버려서 16px로 둔다.
    입력 화면은 간격을 줄여 한 화면에 더 많이 보이게 한다. */
@@ -139,7 +146,7 @@ svg text { fill: var(--sub); font-size: 10px; }
   <button data-tab="cal">달력</button>
   <button data-tab="cat">분류별</button>
 </nav>
-<main id="view"><div class="loading">불러오는 중…</div></main>
+<main id="view"><div class="loading" role="status"><div class="spin"></div>불러오는 중…</div></main>
 <button class="fab" id="fab" aria-label="직접 추가">+</button>
 
 <div class="sheet" id="edit"><div>
@@ -254,9 +261,25 @@ function err(e) {
 }
 function counts(t) { return t.status !== '취소'; }
 
+function loadingHtml(msg) { return `<div class="loading" role="status"><div class="spin"></div>${msg || '불러오는 중…'}</div>`; }
+
 async function load(year) {
-  S.data = await call('load', { year: year });
+  if (!S.data) $('view').innerHTML = loadingHtml();
+  let data;
+  try { data = await call('load', { year: year }); } catch (e) {
+    // 보여 줄 내역이 없는데 실패하면 로딩 표시가 끝없이 돌지 않게 안내와 다시 시도 버튼으로 바꾼다
+    if (S.data || (e && e.message) === 'unauthorized') throw e;
+    if (year === S.y) showLoadFail();
+    return;
+  }
+  if (year !== S.y) return; // 기다리는 사이 다른 해로 넘어갔으면 늦게 온 답은 버린다
+  S.data = data;
   render();
+}
+function showLoadFail() {
+  $('view').innerHTML = '<div class="card loading">가계부를 불러오지 못했어요.<br>인터넷 연결을 확인하고 다시 시도해 주세요.<br>'
+    + '<span class="muted">계속 안 되면 구글 드라이브에 가계부 시트가 있는지 확인해 주세요.</span><br><button id="retry">다시 시도</button></div>';
+  $('retry').onclick = () => load(S.y).catch(err);
 }
 
 function monthTx(y, m) {
@@ -350,6 +373,7 @@ function yearCard() {
 function xlsxUrl() { return S.data.sheetUrl.replace(/\/edit.*$/, '') + '/export?format=xlsx'; }
 
 function viewMain() {
+  if (S.searching) return summaryCard() + loadingHtml('찾는 중…');
   if (S.searchRes) {
     return summaryCard() + `<div class="day"><span>검색 결과 ${S.searchRes.length}건</span><a href="#" id="clearQ">지우기</a></div>`
       + `<div class="card" style="padding:4px 14px">${S.searchRes.map(txRow).join('') || '<div class="muted" style="padding:10px 0">없어요</div>'}</div>`;
@@ -451,7 +475,9 @@ function bindViewEvents() {
     S.q = q.value.trim();
     if (!S.q) { S.searchRes = null; render(); return; }
     S.tab = 'main';
-    S.searchRes = await call('search', { q: S.q }).catch(e => { err(e); return []; });
+    S.searching = true; render();
+    const res = await call('search', { q: S.q }).catch(e => { err(e); return []; });
+    S.searching = false; S.searchRes = res;
     render();
   };
 }
@@ -684,7 +710,7 @@ function moveMonth(d) {
   const nd = new Date(S.y, S.m + d, 1);
   const reload = nd.getFullYear() !== S.y;
   S.y = nd.getFullYear(); S.m = nd.getMonth(); S.selDay = null; S.catSel = null; S.filter = null;
-  if (reload) { S.data = null; $('view').innerHTML = '<div class="loading">불러오는 중…</div>'; render(); load(S.y).catch(err); } else render();
+  if (reload) { S.data = null; render(); load(S.y).catch(err); } else render();
 }
 $('fab').onclick = () => openEdit(null);
 $('kOut').onclick = () => setKind('지출');
